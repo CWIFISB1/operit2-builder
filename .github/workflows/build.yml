@@ -23,10 +23,11 @@ on:
 
 permissions:
   contents: write
-
+concurrency:
+  group: o2-android-${{ github.event.inputs.source_repo }}-${{ github.event.inputs.source_ref }}
+  cancel-in-progress: false
 env:
   WORKSPACE: operit2-src
-
 jobs:
   build-android-runtime:
     runs-on: ubuntu-24.04
@@ -55,7 +56,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: main
+          ref: ${{ github.sha }}
           path: build-patches
 
       # samba.org 的镜像在 CI 里一直 504/503，上游脚本无重试也无备用源。
@@ -107,6 +108,11 @@ jobs:
       RUSTFLAGS: -Awarnings
       RUST_TOOLCHAIN_VERSION: 1.95.0
       FVM_VERSION: 4.3.0
+      FVM_CACHE_PATH: /home/runner/.cache/fvm
+      GRADLE_OPTS: -Dorg.gradle.caching=true
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
@@ -117,6 +123,33 @@ jobs:
           ref: ${{ github.event.inputs.source_ref }}
           token: ${{ secrets.SOURCE_TOKEN }}
           path: operit2-src
+
+      - name: Checkout cache helpers
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: build-patches
+          persist-credentials: false
+
+      - name: Calculate cache keys from checked out source
+        id: cache-keys
+        env:
+          O2_SOURCE_REPO: ${{ github.event.inputs.source_repo }}
+        run: python3 ../build-patches/scripts/o2_cache.py keys
+
+      - name: Restore build tool downloads
+        id: tool-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/fvm
+            ~/.pub-cache
+            ~/.cache/pnpm
+            ~/.cache/node/corepack
+            operit2-src/.ci-tools/emsdk
+            operit2-src/.ci-tools/typescript/node_modules
+          key: ${{ steps.cache-keys.outputs.tools_key }}
 
       - name: Download Android terminal runtime
         uses: actions/download-artifact@v4
@@ -163,6 +196,7 @@ jobs:
         run: |
           corepack enable pnpm
           command -v pnpm
+          pnpm config set store-dir "$HOME/.cache/pnpm/store"
           pnpm --version
 
       - name: Install built-in workflow plugin dependencies
@@ -206,6 +240,16 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           targets: aarch64-linux-android
 
+      - name: Setup Rust compiler content cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad
+        with:
+          version: v0.20.1
+
+      - name: Initialize Rust compiler cache statistics
+        run: |
+          sccache --start-server
+          sccache --zero-stats
+
       - name: Restore Android signing material
         env:
           KEYSTORE_B64: ${{ secrets.O2_KEYSTORE_B64 }}
@@ -233,9 +277,13 @@ jobs:
           # build.py 的查找顺序：EMXX → PATH 上的 em++ → .ci-tools/emsdk/upstream/emscripten/em++.py
           # 版本必须用 4.0.14（上游 edge/boards/esp32/editor/README.md 指定）：
           # latest(7.x) 的 libc++ 已移除 std::is_pod 与 std::uncaught_exceptions，usearch 会编译失败。
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git .ci-tools/emsdk
+          if [ ! -x .ci-tools/emsdk/emsdk ]; then
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git .ci-tools/emsdk
+          fi
           cd .ci-tools/emsdk
-          ./emsdk install 4.0.14
+          if [ ! -x upstream/emscripten/em++ ] || ! upstream/emscripten/em++ --version | head -1 | grep -q '4.0.14'; then
+            ./emsdk install 4.0.14
+          fi
           ./emsdk activate 4.0.14
           EMXX_PATH="$(pwd)/upstream/emscripten/em++"
           test -x "$EMXX_PATH"
@@ -243,69 +291,105 @@ jobs:
           echo "$(pwd)/upstream/emscripten" >> "$GITHUB_PATH"
           "$EMXX_PATH" --version | head -1
 
-      # actions/cache 的 save 只在 job 正常结束时执行，实测 Post 步骤报 success
-      # 但仓库 caches 恒为 0（total_count=0），V8 缓存从未真正落地，于是每轮都
-      # 从源码重编 60~90 分钟。改走 release 资产：产物只有 3 个文件加 manifest，
-      # 预编译一次后永久复用，prepare_android_v8.py 的 cache_valid() 会自然跳过编译。
-      - name: Restore V8 from release
-        id: v8-restore
-        shell: bash
+      - name: Configure Flutter-matching Android NDK
+        run: python3 ../build-patches/scripts/o2_cache.py ndk
+
+      - name: Calculate V8 configuration key
+        id: v8-key
+        run: python3 ../build-patches/scripts/o2_cache.py v8-key
+
+      - name: Restore complete V8 cache
+        id: v8-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.v8-key.outputs.v8_directory }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.v8-key.outputs.v8_key }}
+
+      - name: Restore verified V8 release asset
+        id: v8-release
+        env:
+          V8_ASSET: ${{ steps.v8-key.outputs.v8_asset }}
         run: |
-          set -uo pipefail
-          H=$(sha256sum tools/build_scripts/prepare_android_v8.py \
-                        apps/flutter/native/operit-flutter-bridge/Cargo.lock \
-              | sha256sum | cut -c1-16)
-          echo "hash=$H" >> "$GITHUB_OUTPUT"
-          ASSET="android-v8-$H.tar.gz"
-          URL="https://github.com/CWIFISB1/operit-build/releases/download/prebuilt-deps/$ASSET"
-          echo "[v8] probe $ASSET"
-          if curl -fsSL -o /tmp/v8.tar.gz "$URL"; then
-            mkdir -p tools/release/work/android-v8
-            tar -xzf /tmp/v8.tar.gz -C tools/release/work/android-v8
-            rm -f /tmp/v8.tar.gz
-            echo "[v8] restored from release"
+          helper=../build-patches/scripts/o2_cache.py
+          if python3 "$helper" validate-v8; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          elif curl -fSL --retry 3 --max-time 180 \
+            "https://github.com/CWIFISB1/operit-build/releases/download/prebuilt-deps/$V8_ASSET" -o /tmp/v8-complete.tar.gz \
+            && python3 "$helper" restore-v8 --archive /tmp/v8-complete.tar.gz; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
           else
-            echo "[v8] no prebuilt asset, will compile from source"
+            echo "[v8] no complete verified cache; one cold build is required"
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Cache source-built Android V8
-        uses: actions/cache@v4
-        with:
-          path: tools/release/work/android-v8
-          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
-
-      # Gradle 构建缓存。实测日志显示 assembleDebug + assembleYunji 一次跑要 47 分钟，
-      # 而 GitHub 托管 runner 在第 47 分钟附近会被回收（注解恒为 The operation was canceled），
-      # 连续四次全部断在 dexBuilderYunji。把 ~/.gradle/caches 持久化后，
-      # 第二轮起增量编译只需十几分钟，稳定落在安全窗口内。
-      - name: Cache Gradle build outputs
-        uses: actions/cache@v4
+      - name: Restore Gradle build cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('src/**/*.gradle*', 'src/gradle.properties', 'src/gradle/wrapper/gradle-wrapper.properties', 'src/gradle/libs.versions.toml') }}
+            operit2-src/apps/flutter/app/android/.gradle
+          key: ${{ steps.cache-keys.outputs.gradle_key }}
           restore-keys: |
-            gradle-${{ runner.os }}-
+            ${{ steps.cache-keys.outputs.gradle_prefix }}
 
-      # 缓存 Rust native 编译产物。实测 assembleRelease 单次 ~91 分钟，主因是
-      # cargoBuildOperitFlutterBridge 每轮对 operit-flutter-bridge 全量重编
-      # （target/ 目录从未进缓存，且 CARGO_INCREMENTAL=0）。缓存 target/ 后，
-      # 未变更的依赖 crate 直接复用 fingerprint，Rust 段可从 ~90 分钟降到个位分钟级。
-      - name: Cache Rust native build
-        uses: actions/cache@v4
+      - name: Restore Rust native and host build cache
+        id: rust-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            operit2-src/core/target
             operit2-src/apps/flutter/native/operit-flutter-bridge/target
-          key: rust-native-${{ runner.os }}-${{ hashFiles('operit2-src/apps/flutter/native/operit-flutter-bridge/Cargo.lock', 'operit2-src/apps/flutter/app/android/app/build.gradle.kts') }}
+          key: ${{ steps.cache-keys.outputs.rust_key }}
           restore-keys: |
-            rust-native-${{ runner.os }}-
+            ${{ steps.cache-keys.outputs.rust_prefix }}
 
       - name: Check build environment
         run: python3 tools/build_scripts/check_build_environment.py --products app --github-runner
+
+      - name: Save build tool downloads before compilation
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/fvm
+            ~/.pub-cache
+            ~/.cache/pnpm
+            ~/.cache/node/corepack
+            operit2-src/.ci-tools/emsdk
+            operit2-src/.ci-tools/typescript/node_modules
+          key: ${{ steps.cache-keys.outputs.tools_key }}
+
+      # Compile V8 outside the APK step so its complete, verified artifacts can
+      # be persisted even if a later Gradle/APK task fails or is cancelled.
+      - name: Prepare V8 once and verify complete cache
+        run: |
+          python3 tools/build_scripts/prepare_android_v8.py \
+            --target aarch64-linux-android \
+            --env-file apps/flutter/native/operit-flutter-bridge/target/operit-v8/aarch64-linux-android.v8.env
+          python3 ../build-patches/scripts/o2_cache.py validate-v8
+
+      - name: Save complete V8 cache immediately
+        if: steps.v8-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.v8-key.outputs.v8_directory }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.v8-key.outputs.v8_key }}
+
+      - name: Publish complete verified V8 asset immediately
+        if: steps.v8-release.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          V8_ASSET: ${{ steps.v8-key.outputs.v8_asset }}
+        run: |
+          python3 ../build-patches/scripts/o2_cache.py pack-v8 --archive "/tmp/$V8_ASSET"
+          gh release view prebuilt-deps --repo CWIFISB1/operit-build >/dev/null 2>&1 \
+            || gh release create prebuilt-deps --repo CWIFISB1/operit-build --title 'prebuilt deps' --notes 'Verified Android build dependencies'
+          gh release upload prebuilt-deps "/tmp/$V8_ASSET" --repo CWIFISB1/operit-build --clobber
 
       - name: Sync builtin plugin packages
         run: |
@@ -333,43 +417,28 @@ jobs:
           mkdir -p /tmp/out
           cp tools/release/dist/operit2-app-android-arm64-v8a-*.apk /tmp/out/app-official.apk
 
-      - name: Publish V8 to release
-        if: always() && steps.v8-restore.outputs.hit == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-        run: |
-          set -euo pipefail
-          # 旧版按固定路径判断 manifest.json，文件不在那儿就静默 exit 0，
-          # 表现为「0 秒 success 但资产没落地」。改为直接找真实产物：
-          # 只要 librusty_v8.a 存在就算本轮编出来了，其所在目录整体打包。
-          FOUND=$(find . -name 'librusty_v8.a' -not -path '*/target/debug/*' 2>/dev/null | head -1)
-          if [ -z "$FOUND" ]; then
-            echo "[v8] 本轮没产出 librusty_v8.a，跳过上传"
-            exit 0
-          fi
-          DIR=$(dirname "$FOUND")
-          echo "[v8] found $FOUND in $DIR"
-          ls -la "$DIR" | head -20
-          H="${{ steps.v8-restore.outputs.hash }}"
-          if [ -z "$H" ]; then
-            H=$(sha256sum tools/build_scripts/prepare_android_v8.py \
-                  apps/flutter/native/operit-flutter-bridge/Cargo.lock 2>/dev/null \
-                | sha256sum | cut -c1-16)
-          fi
-          ASSET="android-v8-$H.tar.gz"
-          tar -czf "/tmp/$ASSET" -C "$DIR" .
-          echo "[v8] packed $(stat -c%s "/tmp/$ASSET") bytes as $ASSET"
-          gh release view prebuilt-deps --repo CWIFISB1/operit-build >/dev/null 2>&1 \
-            || gh release create prebuilt-deps --repo CWIFISB1/operit-build \
-                 --title 'prebuilt deps' --notes 'Android prebuilt deps and V8 static libs'
-          if gh release view prebuilt-deps --repo CWIFISB1/operit-build \
-               --json assets --jq '.assets[].name' | grep -qx "$ASSET"; then
-            echo "[v8] $ASSET exists, skip"
-          else
-            gh release upload prebuilt-deps "/tmp/$ASSET" --repo CWIFISB1/operit-build --clobber
-            echo "[v8] uploaded $ASSET"
-          fi
+      - name: Save Rust cache before yunji build
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            operit2-src/core/target
+            operit2-src/apps/flutter/native/operit-flutter-bridge/target
+          key: ${{ steps.cache-keys.outputs.rust_key }}
+
+      - name: Save Gradle cache before yunji build
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+            operit2-src/apps/flutter/app/android/.gradle
+          key: ${{ steps.cache-keys.outputs.gradle_key }}
+
       - name: Build yunji APK
         run: |
           set -euo pipefail
@@ -387,10 +456,31 @@ jobs:
             --android-project-arg=operitYunjiMode=true \
             --build-name "$build_name" --build-number "$build_number"
 
-      # V8 从源码编译一次约 60~90 分钟，是 O2 构建时间的主要来源。本轮若发生了
-      # 真实编译（Restore 步骤未命中），就地把产物打包上传到 release，下一轮
-      # Restore 直接命中、prepare_android_v8.py 的 cache_valid() 跳过编译，
-      # 总时长可压到 60 分钟以内。只传 3 个文件加 manifest，体积可控。
+      # Both APK builds remain serial because they share Flutter output paths.
+      - name: Write cache verification report
+        if: always()
+        env:
+          SOURCE_SHA: ${{ steps.cache-keys.outputs.source_sha }}
+          V8_HIT: ${{ steps.v8-release.outputs.hit }}
+          V8_KEY: ${{ steps.v8-key.outputs.v8_key }}
+          RUST_MATCH: ${{ steps.rust-cache.outputs.cache-matched-key }}
+          GRADLE_MATCH: ${{ steps.gradle-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo "## Operit2 cache verification"
+            echo "Source SHA: $SOURCE_SHA"
+            echo "Verified V8 hit before prepare: $V8_HIT"
+            echo "V8 configuration key: $V8_KEY"
+            echo "Rust restored key: ${RUST_MATCH:-MISS}"
+            echo "Gradle restored key: ${GRADLE_MATCH:-MISS}"
+            echo '### Rust compiler cache statistics'
+            sccache --show-stats || true
+            echo '### Cache directory sizes'
+            du -sh tools/release/work/android-v8/*/aarch64-linux-android \
+              apps/flutter/native/operit-flutter-bridge/target core/target \
+              "$HOME/.gradle/caches/build-cache-1" 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Collect and verify
         run: |
           set -euo pipefail
