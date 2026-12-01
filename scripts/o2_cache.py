@@ -76,7 +76,18 @@ def ndk(root: Path) -> None:
     android = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
     if not android:
         raise RuntimeError('ANDROID_HOME/ANDROID_SDK_ROOT is missing')
-    subprocess.run(['sdkmanager', f'ndk;{version}', 'cmake;3.22.1'], check=True)
+    sdkmanager = None
+    for candidate in [
+        Path(android) / 'cmdline-tools/latest/bin/sdkmanager',
+        Path(android) / 'cmdline-tools/bin/sdkmanager',
+        Path(android) / 'tools/bin/sdkmanager',
+    ]:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            sdkmanager = candidate
+            break
+    if sdkmanager is None:
+        raise RuntimeError(f'Cannot find sdkmanager below {android}')
+    subprocess.run([str(sdkmanager), f'ndk;{version}', 'cmake;3.22.1'], check=True)
     directory = Path(android) / 'ndk' / version
     if not directory.is_dir():
         raise RuntimeError(f'Android NDK was not installed: {directory}')
