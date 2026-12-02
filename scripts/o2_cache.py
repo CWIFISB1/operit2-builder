@@ -62,7 +62,14 @@ def module(root: Path):
     if spec is None or spec.loader is None:
         raise RuntimeError('Cannot load the source V8 cache verifier')
     loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
+    # Match direct script execution: upstream helpers may import sibling modules.
+    import sys
+    directory = str((root / 'tools/build_scripts').resolve())
+    sys.path.insert(0, directory)
+    try:
+        spec.loader.exec_module(loaded)
+    finally:
+        sys.path.remove(directory)
     return loaded
 
 
