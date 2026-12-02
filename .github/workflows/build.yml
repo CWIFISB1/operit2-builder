@@ -351,6 +351,22 @@ jobs:
       - name: Check build environment
         run: python3 tools/build_scripts/check_build_environment.py --products app --github-runner
 
+      - name: Prewarm Flutter dependencies with retry
+        working-directory: operit2-src/apps/flutter/app
+        run: |
+          for attempt in 1 2 3; do
+            if fvm flutter pub get --enforce-lockfile; then
+              echo "[pub] resolved on attempt $attempt"
+              exit 0
+            fi
+            echo "[pub] attempt $attempt failed; clearing half-cloned git cache"
+            rm -rf "$PUB_CACHE"/_temp "$PUB_CACHE"/git 2>/dev/null || true
+            sleep $((attempt * 15))
+          done
+          echo "[pub] dependency resolution failed after retries" >&2
+          exit 1
+
+
       - name: Save build tool downloads before compilation
         if: steps.tool-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
