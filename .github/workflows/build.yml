@@ -349,7 +349,7 @@ jobs:
             ${{ steps.cache-keys.outputs.rust_prefix }}
 
       - name: Check build environment
-        run: python3 tools/build_scripts/check_build_environment.py --products app --github-runner
+        run: python3 tools/build_scripts/check_build_environment.py --products app
 
       - name: Prewarm Flutter dependencies with retry
         working-directory: operit2-src/apps/flutter/app
