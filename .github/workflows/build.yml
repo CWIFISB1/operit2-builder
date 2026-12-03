@@ -192,6 +192,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Install repository-pinned Corepack
+        run: npm ci --prefix plugins/tools --ignore-scripts --no-audit --no-fund
+
       - name: Enable corepack pnpm shim
         run: |
           corepack enable pnpm
@@ -349,7 +352,8 @@ jobs:
             ${{ steps.cache-keys.outputs.rust_prefix }}
 
       - name: Check build environment
-        run: python3 tools/build_scripts/check_build_environment.py --products app
+        run: python3 tools/tests/test_build_environment_runner.py
+          python3 tools/build_scripts/check_build_environment.py --products app --github-runner
 
       - name: Prewarm Flutter dependencies with retry
         working-directory: operit2-src/apps/flutter/app
