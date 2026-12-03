@@ -419,6 +419,21 @@ jobs:
             echo "self-packed ok: $spec"
           done
 
+      - name: Generate Dart proxies for regression tests
+        timeout-minutes: 30
+        run: |
+          cargo check --locked --manifest-path core/crates/proxy/local/Cargo.toml --quiet
+          test -s apps/flutter/app/lib/core/proxy/generated/CoreProxyClients.g.dart
+          test -s apps/flutter/app/lib/core/proxy/generated/CoreProxyModels.g.dart
+
+      - name: Run sidebar and browser viewport regressions
+        timeout-minutes: 15
+        working-directory: operit2-src/apps/flutter/app
+        run: >-
+          fvm flutter test --no-pub
+          test/chat_sidebar_tabs_test.dart
+          test/core/browser/runtime_browser_viewport_test.dart
+
       - name: Build official APK
         run: |
           version=$(grep -E '^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+' apps/flutter/app/pubspec.yaml)
