@@ -424,6 +424,9 @@ jobs:
             echo "self-packed ok: $spec"
           done
 
+      - name: Generate models.dev catalog
+        run: python3 tools/build_scripts/models_dev_bundle.py
+
       - name: Generate Dart proxies for regression tests
         timeout-minutes: 30
         run: |
