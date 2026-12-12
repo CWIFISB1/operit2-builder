@@ -59,26 +59,60 @@ jobs:
           ref: ${{ github.sha }}
           path: build-patches
 
+      - name: Calculate Android terminal runtime cache key
+        id: runtime-key
+        run: echo "key=${{ runner.os }}-${{ runner.arch }}-o2-runtime-v1-${{ hashFiles('operit2-src/tools/runtime/android/**', 'operit2-src/tools/runtime/node24/**', 'build-patches/patches/android-runtime/**') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Android terminal runtime cache
+        id: runtime-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            operit2-src/apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            operit2-src/apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ steps.runtime-key.outputs.key }}
+
       # samba.org 的镜像在 CI 里一直 504/503，上游脚本无重试也无备用源。
       # 这份补丁加了重试与 talloc 镜像，下载后仍校验 SHA256，替换不了内容。
       - name: Apply patched source downloader
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           cp ../build-patches/patches/android-runtime/fetch_sources.ps1 \
              tools/runtime/android/fetch_sources.ps1
           grep -q Mirrors tools/runtime/android/fetch_sources.ps1
 
       - name: Fetch Android runtime sources
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
 
       - name: Fetch Android NDK
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: bash tools/runtime/android/fetch_ndk_wsl.sh
 
       - name: Build Android terminal runtime
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
           bash tools/runtime/android/build_android_tools_wsl.sh
           bash tools/runtime/android/build_alpine_rootfs_wsl.sh
+
+      - name: Save Android terminal runtime cache
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            operit2-src/apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            operit2-src/apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            operit2-src/apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ steps.runtime-key.outputs.key }}
 
       - name: Upload Android terminal runtime
         uses: actions/upload-artifact@v4
@@ -523,25 +557,8 @@ jobs:
       - name: Collect and verify
         run: |
           set -euo pipefail
-          mkdir -p /tmp/out
-          # 两次 flutter build 都会写入同一个 release 输出目录，
-          # 所以云机包构建前先把官方包挪走（已在 Build official APK 里复制到 /tmp/out）。
-          ls -lh /tmp/out/
-          echo "=== 云机包来源 ==="
-          ls -lh apps/flutter/app/build/app/outputs/flutter-apk/ 2>/dev/null || true
           cp apps/flutter/app/build/app/outputs/flutter-apk/app-release.apk /tmp/out/app-yunji.apk
-          ls -lh /tmp/out/
-          BT=$(ls "$ANDROID_HOME/build-tools" 2>/dev/null | sort -V | tail -1)
-          echo "=== 包名核对 ==="
-          for f in /tmp/out/*.apk; do
-            printf '%s -> ' "$(basename "$f")"
-            "$ANDROID_HOME/build-tools/$BT/aapt2" dump packagename "$f" 2>/dev/null || echo "(读取失败)"
-          done
-          echo "=== 签名核对 ==="
-          for f in /tmp/out/*.apk; do
-            echo "--- $(basename "$f")"
-            "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$f" 2>&1 | grep -E 'SHA-256' | head -1 || true
-          done
+          python3 ../build-patches/scripts/o2_verify_apks.py --output /tmp/out
 
       - name: Publish release
         if: success() && github.event.inputs.publish_release == 'true'
