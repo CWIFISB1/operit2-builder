@@ -372,6 +372,14 @@ jobs:
           restore-keys: |
             ${{ steps.cache-keys.outputs.gradle_prefix }}
 
+      - name: Configure Flutter SDK Kotlin mirror
+        run: |
+          set -euo pipefail
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          install -m 0644 ../build-patches/scripts/o2_flutter_kotlin_mirror.gradle \
+            "$init_dir/o2_flutter_kotlin_mirror.gradle"
+
       - name: Restore Rust native and host build cache
         id: rust-cache
         uses: actions/cache/restore@v4
@@ -468,13 +476,14 @@ jobs:
           test -s apps/flutter/app/lib/core/proxy/generated/CoreProxyClients.g.dart
           test -s apps/flutter/app/lib/core/proxy/generated/CoreProxyModels.g.dart
 
-      - name: Run sidebar and browser viewport regressions
+      - name: Run sidebar, browser viewport and market regressions
         timeout-minutes: 15
         working-directory: operit2-src/apps/flutter/app
         run: >-
           fvm flutter test --no-pub
           test/chat_sidebar_tabs_test.dart
           test/core/browser/runtime_browser_viewport_test.dart
+          test/market_install_state_test.dart
 
       - name: Build official APK
         run: |

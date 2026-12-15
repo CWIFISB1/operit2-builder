@@ -1,0 +1,25 @@
+// The Flutter SDK is a separate included build. Its plugin classpath does
+// not inherit the Android app's repositories. Keep the portal for markers.
+def isFlutterTools = { File dir ->
+    dir.canonicalPath.endsWith('/packages/flutter_tools/gradle')
+}
+def kotlinMirror = { repos ->
+    repos.maven {
+        name = 'O2KotlinCentralMirror'
+        url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        content { includeGroupByRegex 'org[.]jetbrains([.].*)?' }
+    }
+}
+gradle.beforeSettings { settings ->
+    if (!isFlutterTools(settings.settingsDir)) return
+    def plugins = settings.pluginManagement.repositories
+    kotlinMirror(plugins)
+    plugins.gradlePluginPortal()
+    kotlinMirror(settings.dependencyResolutionManagement.repositories)
+    println '[gradle] Kotlin mirror enabled for Flutter SDK plugin resolution'
+}
+gradle.beforeProject { project ->
+    if (isFlutterTools(project.projectDir)) {
+        kotlinMirror(project.buildscript.repositories)
+    }
+}
