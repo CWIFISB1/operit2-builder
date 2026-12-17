@@ -190,6 +190,7 @@ jobs:
         with:
           name: operit2-android-runtime-${{ github.sha }}
           path: operit2-src/apps/flutter/app/android/app/src/main
+          merge-multiple: true
 
       - name: Install Linux build dependencies
         run: |
