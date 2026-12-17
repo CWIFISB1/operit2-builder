@@ -476,9 +476,10 @@ jobs:
           test/chat_sidebar_tabs_test.dart
           test/core/browser/runtime_browser_viewport_test.dart
 
-      # Maven Central answers 429 on shared CI egress. Gradle resolves the Flutter
-      # plugin-loader classpath inside an included build that declares only
-      # google()/mavenCentral(), so front every repository list with a mirror.
+      # Maven Central answers 429 on shared CI egress, and the Flutter SDK gradle
+      # plugin is built as an included build that only declares google()/mavenCentral().
+      # Front every repository list with a mirror without creating new project
+      # repositories, which the project settings reject under PREFER_SETTINGS.
       - name: Point Gradle at reachable Maven mirrors
         run: |
           mkdir -p "$HOME/.gradle/init.d"
@@ -489,15 +490,18 @@ jobs:
               'https://maven.aliyun.com/repository/google',
           ]
           def front = { RepositoryHandler repos ->
-              mirrors.each { u -> repos.maven { url = u } }
+              mirrors.reverseEach { u -> repos.maven { url = u } }
           }
           beforeSettings { settings ->
               front(settings.pluginManagement.repositories)
-              front(settings.dependencyResolutionManagement.repositories)
+              try {
+                  front(settings.dependencyResolutionManagement.repositories)
+              } catch (Exception ignored) {
+                  // PREFER_PROJECT settings keep resolution in project repositories.
+              }
           }
           allprojects {
               front(buildscript.repositories)
-              front(repositories)
           }
           GRADLE
           grep -q maven.aliyun.com "$HOME/.gradle/init.d/10-mirrors.gradle"
