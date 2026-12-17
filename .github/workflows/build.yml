@@ -476,6 +476,32 @@ jobs:
           test/chat_sidebar_tabs_test.dart
           test/core/browser/runtime_browser_viewport_test.dart
 
+      # Maven Central answers 429 on shared CI egress. Gradle resolves the Flutter
+      # plugin-loader classpath inside an included build that declares only
+      # google()/mavenCentral(), so front every repository list with a mirror.
+      - name: Point Gradle at reachable Maven mirrors
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/10-mirrors.gradle" <<'GRADLE'
+          def mirrors = [
+              'https://maven.aliyun.com/repository/gradle-plugin',
+              'https://maven.aliyun.com/repository/public',
+              'https://maven.aliyun.com/repository/google',
+          ]
+          def front = { RepositoryHandler repos ->
+              mirrors.each { u -> repos.maven { url = u } }
+          }
+          beforeSettings { settings ->
+              front(settings.pluginManagement.repositories)
+              front(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+              front(buildscript.repositories)
+              front(repositories)
+          }
+          GRADLE
+          grep -q maven.aliyun.com "$HOME/.gradle/init.d/10-mirrors.gradle"
+
       - name: Build official APK
         run: |
           version=$(grep -E '^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+' apps/flutter/app/pubspec.yaml)
