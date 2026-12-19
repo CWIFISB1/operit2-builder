@@ -101,6 +101,17 @@ jobs:
           assert text.count(bad) == 1, "expected one out-of-scope release_branch reference"
           script.write_text(text.replace(bad, good))
           assert bad not in script.read_text() and good in script.read_text()
+          # Defer release signing setup until after Flutter SDK local.properties setup.
+          python3 - <<'PYSIGN'
+          from pathlib import Path
+          helper = Path("tools/build_scripts/build_flutter_android.py")
+          text = helper.read_text()
+          old = "    expected_signer = None if args.skip_signing else ensure_android_signing()\n    flutter = flutter_command()\n    configure_android_flutter_sdk(flutter)\n"
+          new = "    flutter = flutter_command()\n    configure_android_flutter_sdk(flutter)\n    expected_signer = None if args.skip_signing else ensure_android_signing()\n"
+          assert text.count(old) == 1, "expected official Android signing order"
+          helper.write_text(text.replace(old, new))
+          assert new in helper.read_text()
+          PYSIGN
           PYFIX
 
       - name: Fetch Android runtime sources
