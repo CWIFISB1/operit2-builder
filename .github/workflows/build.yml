@@ -406,7 +406,11 @@ jobs:
 
       - name: Check build environment
         run: |
-          python3 tools/tests/test_build_environment_runner.py
+          if [ -f tools/tests/test_build_environment_runner.py ]; then
+            python3 tools/tests/test_build_environment_runner.py
+          else
+            echo "Upstream source has no tools/tests/test_build_environment_runner.py; skipping builder-only test."
+          fi
           python3 tools/build_scripts/check_build_environment.py --products app --github-runner
 
       - name: Prewarm Flutter dependencies with retry
