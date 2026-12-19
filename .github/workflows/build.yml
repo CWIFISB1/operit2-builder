@@ -85,8 +85,16 @@ jobs:
              tools/runtime/android/fetch_sources.ps1
           grep -q Mirrors tools/runtime/android/fetch_sources.ps1
           # Upstream omitted the Alpine release branch argument at the call site.
-          sed -i 's/build_rootfs_for_abi "\$abi"$/build_rootfs_for_abi "\$abi" "\$branch"/' tools/runtime/android/build_alpine_rootfs_wsl.sh
-          grep -q 'build_rootfs_for_abi "\$abi" "\$branch"' tools/runtime/android/build_alpine_rootfs_wsl.sh
+          python3 - <<'PYFIX'
+          from pathlib import Path
+          script = Path("tools/runtime/android/build_alpine_rootfs_wsl.sh")
+          text = script.read_text()
+          old = '    build_rootfs_for_abi "$abi"\n'
+          new = '    build_rootfs_for_abi "$abi" "$branch"\n'
+          assert text.count(old) == 1, "expected exactly one unpatched rootfs call"
+          script.write_text(text.replace(old, new))
+          assert new in script.read_text(), "rootfs branch argument patch did not apply"
+          PYFIX
 
       - name: Fetch Android runtime sources
         if: steps.runtime-cache.outputs.cache-hit != 'true'
