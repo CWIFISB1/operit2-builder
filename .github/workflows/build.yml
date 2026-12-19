@@ -94,6 +94,13 @@ jobs:
           assert text.count(old) == 1, "expected exactly one unpatched rootfs call"
           script.write_text(text.replace(old, new))
           assert new in script.read_text(), "rootfs branch argument patch did not apply"
+          # The download function uses release_branch out of scope; use top-level branch.
+          text = script.read_text()
+          bad = '"$mirror/$release_branch/releases/$alpine_arch/$file"'
+          good = '"$mirror/$branch/releases/$alpine_arch/$file"'
+          assert text.count(bad) == 1, "expected one out-of-scope release_branch reference"
+          script.write_text(text.replace(bad, good))
+          assert bad not in script.read_text() and good in script.read_text()
           PYFIX
 
       - name: Fetch Android runtime sources
