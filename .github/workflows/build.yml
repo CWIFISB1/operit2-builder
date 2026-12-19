@@ -544,7 +544,23 @@ jobs:
           grep -q maven.aliyun.com "$HOME/.gradle/init.d/10-mirrors.gradle"
 
       - name: Build official APK
+        env:
+          KEYSTORE_PASS: ${{ secrets.O2_KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.O2_KEYSTORE_ALIAS }}
         run: |
+          python3 - <<'PYSIGN'
+          from pathlib import Path
+          from tools.build_scripts.common import ANDROID_LOCAL_PROPERTIES, RELEASE_DIR, read_properties, write_properties
+          signing_file = RELEASE_DIR / "secrets" / "android-signing.properties"
+          signing = read_properties(signing_file)
+          local = read_properties(ANDROID_LOCAL_PROPERTIES)
+          local["RELEASE_STORE_FILE"] = str((signing_file.parent / "operit2-release.keystore").resolve())
+          local["RELEASE_STORE_PASSWORD"] = "${KEYSTORE_PASS}"
+          local["RELEASE_KEY_ALIAS"] = "${KEYSTORE_ALIAS}"
+          local["RELEASE_KEY_PASSWORD"] = "${KEYSTORE_PASS}"
+          write_properties(ANDROID_LOCAL_PROPERTIES, local)
+          print("Signer local.properties ensured:", local["RELEASE_STORE_FILE"], "alias", local["RELEASE_KEY_ALIAS"])
+          PYSIGN
           version=$(grep -E '^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+' apps/flutter/app/pubspec.yaml)
           count=$(printf '%s\n' "$version" | grep -c .)
           if [ "$count" -ne 1 ]; then
