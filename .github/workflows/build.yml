@@ -332,8 +332,9 @@ jobs:
           done
           mkdir -p tools/release/secrets
           echo "$KEYSTORE_B64" | base64 -d > tools/release/secrets/operit2-release.keystore
-          printf 'RELEASE_STORE_FILE=operit2-release.keystore\nRELEASE_STORE_PASSWORD=%s\nRELEASE_KEY_ALIAS=%s\nRELEASE_KEY_PASSWORD=%s\n' \
-            "$KEYSTORE_PASS" "$KEYSTORE_ALIAS" "$KEYSTORE_PASS" \
+          KEYSTORE_PATH="$(pwd)/tools/release/secrets/operit2-release.keystore"
+          printf 'RELEASE_STORE_FILE=%s\nRELEASE_STORE_PASSWORD=%s\nRELEASE_KEY_ALIAS=%s\nRELEASE_KEY_PASSWORD=%s\n' \
+            "$KEYSTORE_PATH" "$KEYSTORE_PASS" "$KEYSTORE_ALIAS" "$KEYSTORE_PASS" \
             > tools/release/secrets/android-signing.properties
           keytool -list -keystore tools/release/secrets/operit2-release.keystore \
             -storepass "$KEYSTORE_PASS" > /dev/null
