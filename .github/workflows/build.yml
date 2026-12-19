@@ -84,6 +84,9 @@ jobs:
           cp ../build-patches/patches/android-runtime/fetch_sources.ps1 \
              tools/runtime/android/fetch_sources.ps1
           grep -q Mirrors tools/runtime/android/fetch_sources.ps1
+          # Upstream omitted the Alpine release branch argument at the call site.
+          sed -i 's/build_rootfs_for_abi "\$abi"$/build_rootfs_for_abi "\$abi" "\$branch"/' tools/runtime/android/build_alpine_rootfs_wsl.sh
+          grep -q 'build_rootfs_for_abi "\$abi" "\$branch"' tools/runtime/android/build_alpine_rootfs_wsl.sh
 
       - name: Fetch Android runtime sources
         if: steps.runtime-cache.outputs.cache-hit != 'true'
