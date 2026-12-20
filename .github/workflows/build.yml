@@ -549,8 +549,10 @@ jobs:
           KEYSTORE_ALIAS: ${{ secrets.O2_KEYSTORE_ALIAS }}
         run: |
           python3 - <<'PYSIGN'
+          import sys
           from pathlib import Path
-          from tools.build_scripts.common import ANDROID_LOCAL_PROPERTIES, RELEASE_DIR, read_properties, write_properties
+          sys.path.insert(0, str(Path("tools/build_scripts").resolve()))
+          from common import ANDROID_LOCAL_PROPERTIES, RELEASE_DIR, read_properties, write_properties
           signing_file = RELEASE_DIR / "secrets" / "android-signing.properties"
           signing = read_properties(signing_file)
           local = read_properties(ANDROID_LOCAL_PROPERTIES)
