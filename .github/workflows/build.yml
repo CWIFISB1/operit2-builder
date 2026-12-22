@@ -624,7 +624,7 @@ jobs:
             --target-platform android-arm64 \
             --android-project-arg=operitYunjiMode=true \
             --build-name "$build_name" --build-number "$build_number"
-          APK_SIGNER="$PWD/../../tools/release/secrets/operit2-release.keystore"
+          APK_SIGNER="$PWD/../../../tools/release/secrets/operit2-release.keystore"
           "$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/apksigner" sign --ks "$APK_SIGNER" --ks-pass env:KEYSTORE_PASS --ks-key-alias "$KEYSTORE_ALIAS" --key-pass env:KEYSTORE_PASS build/app/outputs/flutter-apk/app-release.apk
           "$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/apksigner" verify --verbose build/app/outputs/flutter-apk/app-release.apk
 
