@@ -401,7 +401,7 @@ jobs:
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
             operit2-src/apps/flutter/app/android/.gradle
-          key: ${{ steps.cache-keys.outputs.gradle_key_v2 }}
+          key: ${{ steps.cache-keys.outputs.gradle_key }}-v2
           restore-keys: |
             ${{ steps.cache-keys.outputs.gradle_prefix }}
 
@@ -599,7 +599,7 @@ jobs:
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
             operit2-src/apps/flutter/app/android/.gradle
-          key: ${{ steps.cache-keys.outputs.gradle_key_v2 }}
+          key: ${{ steps.cache-keys.outputs.gradle_key }}-v2
 
       - name: Build yunji APK
         run: |
