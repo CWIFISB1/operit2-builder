@@ -552,6 +552,7 @@ jobs:
           KEYSTORE_ALIAS: ${{ secrets.O2_KEYSTORE_ALIAS }}
         run: |
           python3 - <<'PYSIGN'
+          import os
           import sys
           from pathlib import Path
           sys.path.insert(0, str(Path("tools/build_scripts").resolve()))
@@ -560,9 +561,9 @@ jobs:
           signing = read_properties(signing_file)
           local = read_properties(ANDROID_LOCAL_PROPERTIES)
           local["RELEASE_STORE_FILE"] = str((signing_file.parent / "operit2-release.keystore").resolve())
-          local["RELEASE_STORE_PASSWORD"] = "${KEYSTORE_PASS}"
-          local["RELEASE_KEY_ALIAS"] = "${KEYSTORE_ALIAS}"
-          local["RELEASE_KEY_PASSWORD"] = "${KEYSTORE_PASS}"
+          local["RELEASE_STORE_PASSWORD"] = os.environ["KEYSTORE_PASS"]
+          local["RELEASE_KEY_ALIAS"] = os.environ["KEYSTORE_ALIAS"]
+          local["RELEASE_KEY_PASSWORD"] = os.environ["KEYSTORE_PASS"]
           write_properties(ANDROID_LOCAL_PROPERTIES, local)
           print("Signer local.properties ensured:", local["RELEASE_STORE_FILE"], "alias", local["RELEASE_KEY_ALIAS"])
           PYSIGN
