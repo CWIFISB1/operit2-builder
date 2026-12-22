@@ -522,6 +522,9 @@ jobs:
           mkdir -p "$HOME/.gradle/init.d"
           cat > "$HOME/.gradle/init.d/10-mirrors.gradle" <<'GRADLE'
           def mirrors = [
+              'https://plugins.gradle.org/m2',
+              'https://maven.google.com',
+              'https://repo.maven.apache.org/maven2',
               'https://maven.aliyun.com/repository/gradle-plugin',
               'https://maven.aliyun.com/repository/public',
               'https://maven.aliyun.com/repository/google',
