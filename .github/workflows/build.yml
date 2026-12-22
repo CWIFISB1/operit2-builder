@@ -172,7 +172,7 @@ jobs:
       RUST_TOOLCHAIN_VERSION: 1.95.0
       FVM_VERSION: 4.3.0
       FVM_CACHE_PATH: /home/runner/.cache/fvm
-      GRADLE_OPTS: -Dorg.gradle.caching=true
+      GRADLE_OPTS: -Dorg.gradle.caching=true -Dorg.gradle.daemon=false
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -401,7 +401,7 @@ jobs:
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
             operit2-src/apps/flutter/app/android/.gradle
-          key: ${{ steps.cache-keys.outputs.gradle_key }}
+          key: ${{ steps.cache-keys.outputs.gradle_key_v2 }}
           restore-keys: |
             ${{ steps.cache-keys.outputs.gradle_prefix }}
 
@@ -573,8 +573,9 @@ jobs:
           fi
           build_name=$(printf '%s' "$version" | sed -E 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)\+.*/\1/')
           build_number=$(printf '%s' "$version" | sed -E 's/.*\+([0-9]+).*/\1/')
-          python3 tools/build_scripts/build_flutter_android.py \
-            --build-name "$build_name" --build-number "$build_number" --enforce-lockfile
+          timeout --signal=TERM --kill-after=5m 180m \
+            python3 tools/build_scripts/build_flutter_android.py \
+              --build-name "$build_name" --build-number "$build_number" --enforce-lockfile
           mkdir -p /tmp/out
           cp tools/release/dist/operit2-app-android-arm64-v8a-*.apk /tmp/out/app-official.apk
 
@@ -598,7 +599,7 @@ jobs:
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
             operit2-src/apps/flutter/app/android/.gradle
-          key: ${{ steps.cache-keys.outputs.gradle_key }}
+          key: ${{ steps.cache-keys.outputs.gradle_key_v2 }}
 
       - name: Build yunji APK
         run: |
