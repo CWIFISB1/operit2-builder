@@ -654,9 +654,18 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect and verify
+        env:
+          KEYSTORE_PASS: ${{ secrets.O2_KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.O2_KEYSTORE_ALIAS }}
         run: |
           set -euo pipefail
           cp apps/flutter/app/build/app/outputs/flutter-apk/app-release.apk /tmp/out/app-yunji.apk
+          APK_SIGNER="$PWD/tools/release/secrets/operit2-release.keystore"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/apksigner"
+          for apk in /tmp/out/app-official.apk /tmp/out/app-yunji.apk; do
+            "$APKSIGNER" sign --ks "$APK_SIGNER" --ks-pass env:KEYSTORE_PASS --ks-key-alias "$KEYSTORE_ALIAS" --key-pass env:KEYSTORE_PASS "$apk"
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+          done
           python3 ../build-patches/scripts/o2_verify_apks.py --output /tmp/out
 
       - name: Publish release
