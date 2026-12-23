@@ -660,6 +660,16 @@ jobs:
         run: |
           set -euo pipefail
           cp apps/flutter/app/build/app/outputs/flutter-apk/app-release.apk /tmp/out/app-yunji.apk
+          python3 - <<'PYFIX'
+          from pathlib import Path
+          verifier = Path("tools/build_scripts/build_flutter_android.py")
+          text = verifier.read_text()
+          old = r"r"^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$", result.stdout, re.M,"
+          new = r"r"^(?:V[0-9.]+ )?Signer(?: #\d+)?(?::)? certificate SHA-256 digest: ([a-f0-9]{64})$", result.stdout, re.M,"
+          assert text.count(old) == 1, "expected original signer certificate parser"
+          verifier.write_text(text.replace(old, new))
+          assert new in verifier.read_text()
+          PYFIX
           APK_SIGNER="$PWD/tools/release/secrets/operit2-release.keystore"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/apksigner"
           for apk in /tmp/out/app-official.apk /tmp/out/app-yunji.apk; do
