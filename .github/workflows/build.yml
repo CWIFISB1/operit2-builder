@@ -84,7 +84,6 @@ jobs:
           cp ../build-patches/patches/android-runtime/fetch_sources.ps1 \
              tools/runtime/android/fetch_sources.ps1
           grep -q Mirrors tools/runtime/android/fetch_sources.ps1
-          # Upstream omitted the Alpine release branch argument at the call site.
           python3 - <<'PYFIX'
           from pathlib import Path
           script = Path("tools/runtime/android/build_alpine_rootfs_wsl.sh")
@@ -92,18 +91,12 @@ jobs:
           old = '    build_rootfs_for_abi "$abi"\n'
           new = '    build_rootfs_for_abi "$abi" "$branch"\n'
           assert text.count(old) == 1, "expected exactly one unpatched rootfs call"
-          script.write_text(text.replace(old, new))
-          assert new in script.read_text(), "rootfs branch argument patch did not apply"
-          # The download function uses release_branch out of scope; use top-level branch.
-          text = script.read_text()
+          text = text.replace(old, new)
           bad = '"$mirror/$release_branch/releases/$alpine_arch/$file"'
           good = '"$mirror/$branch/releases/$alpine_arch/$file"'
           assert text.count(bad) == 1, "expected one out-of-scope release_branch reference"
           script.write_text(text.replace(bad, good))
-          assert bad not in script.read_text() and good in script.read_text()
-          # Defer release signing setup until after Flutter SDK local.properties setup.
-          python3 - <<'PYSIGN'
-          from pathlib import Path
+          assert new in script.read_text() and bad not in script.read_text()
           helper = Path("tools/build_scripts/build_flutter_android.py")
           text = helper.read_text()
           old = "    expected_signer = None if args.skip_signing else ensure_android_signing()\n    flutter = flutter_command()\n    configure_android_flutter_sdk(flutter)\n"
@@ -111,7 +104,6 @@ jobs:
           assert text.count(old) == 1, "expected official Android signing order"
           helper.write_text(text.replace(old, new))
           assert new in helper.read_text()
-          PYSIGN
           PYFIX
 
       - name: Fetch Android runtime sources
