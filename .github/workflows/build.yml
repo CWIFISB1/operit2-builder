@@ -299,7 +299,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,wasm32-unknown-unknown
 
       - name: Setup Rust compiler content cache
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad
