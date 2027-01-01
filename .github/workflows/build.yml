@@ -30,6 +30,9 @@ env:
   WORKSPACE: operit2-src
 jobs:
   build-android-runtime:
+    outputs:
+      runtime_cache_hit: ${{ steps.runtime-cache.outputs.cache-hit }}
+      runtime_key: ${{ steps.runtime-key.outputs.key }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -676,6 +679,8 @@ jobs:
           PRIVATE_SOURCE_SHA: ${{ steps.cache-keys.outputs.source_sha }}
           BUILDER_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          RUNTIME_HIT: ${{ needs.build-android-runtime.outputs.runtime_cache_hit }}
+          RUNTIME_KEY: ${{ needs.build-android-runtime.outputs.runtime_key }}
           TOOLS_HIT: ${{ steps.tool-cache.outputs.cache-hit }}
           TOOLS_KEY: ${{ steps.cache-keys.outputs.tools_key }}
           V8_HIT: ${{ steps.v8-release.outputs.hit }}
@@ -710,6 +715,7 @@ jobs:
           hashes = {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in apks}
           (out / 'APK.sha256').write_text(''.join(f'{hashes[name]}  {name}\n' for name in apks))
           cache = {
+              'runtime': {'exact_hit': os.getenv('RUNTIME_HIT', ''), 'key': os.getenv('RUNTIME_KEY', '')},
               'tools': {'exact_hit': os.getenv('TOOLS_HIT', ''), 'key': os.getenv('TOOLS_KEY', '')},
               'v8': {'verified_hit': os.getenv('V8_HIT', ''), 'key': os.getenv('V8_KEY', '')},
               'gradle': {'exact_hit': os.getenv('GRADLE_HIT', ''), 'matched_key': os.getenv('GRADLE_MATCH', '')},
