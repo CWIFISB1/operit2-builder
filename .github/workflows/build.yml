@@ -668,22 +668,103 @@ jobs:
             "$APKSIGNER" sign --ks "$APK_SIGNER" --ks-pass env:KEYSTORE_PASS --ks-key-alias "$KEYSTORE_ALIAS" --key-pass env:KEYSTORE_PASS "$apk"
             "$APKSIGNER" verify --verbose --print-certs "$apk"
           done
-          python3 ../build-patches/scripts/o2_verify_apks.py --output /tmp/out
+          python3 ../build-patches/scripts/o2_verify_apks.py --output /tmp/out | tee /tmp/out/validation-report.txt
+
+      - name: Prepare release metadata and validation package
+        if: success() && github.event.inputs.publish_release == 'true'
+        env:
+          PRIVATE_SOURCE_SHA: ${{ steps.cache-keys.outputs.source_sha }}
+          BUILDER_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          TOOLS_HIT: ${{ steps.tool-cache.outputs.cache-hit }}
+          TOOLS_KEY: ${{ steps.cache-keys.outputs.tools_key }}
+          V8_HIT: ${{ steps.v8-release.outputs.hit }}
+          V8_KEY: ${{ steps.v8-key.outputs.v8_key }}
+          GRADLE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+          GRADLE_MATCH: ${{ steps.gradle-cache.outputs.cache-matched-key }}
+          RUST_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          RUST_MATCH: ${{ steps.rust-cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYMETA'
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+          root = Path.cwd()
+          out = Path('/tmp/out')
+          expected = os.environ['PRIVATE_SOURCE_SHA']
+          checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          if checkout != expected:
+              raise SystemExit(f'CHECKOUT_SHA mismatch: expected {expected}, got {checkout}')
+          baseline = (root / 'OFFICIAL_SYNC_BASELINE.md').read_text()
+          def baseline_value(name):
+              match = re.search(r'^' + re.escape(name) + r':\s*(.+)$', baseline, re.M)
+              if not match:
+                  raise SystemExit(f'Missing {name} in OFFICIAL_SYNC_BASELINE.md')
+              return match.group(1).strip()
+          app_version = re.search(r'^version:\s*(\S+)', (root / 'apps/flutter/app/pubspec.yaml').read_text(), re.M).group(1)
+          flutter = json.loads((root / 'apps/flutter/app/.fvmrc').read_text())['flutter']
+          gradle = (root / 'apps/flutter/app/android/app/build.gradle.kts').read_text()
+          embedding = re.search(r'useVersion\("([^"]+)"\)', gradle).group(1)
+          protocol = json.loads((root / 'core/peer-protocol.json').read_text())['revisions'][-1]['version']
+          apks = ['app-official.apk', 'app-yunji.apk']
+          hashes = {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in apks}
+          (out / 'APK.sha256').write_text(''.join(f'{hashes[name]}  {name}\n' for name in apks))
+          cache = {
+              'tools': {'exact_hit': os.getenv('TOOLS_HIT', ''), 'key': os.getenv('TOOLS_KEY', '')},
+              'v8': {'verified_hit': os.getenv('V8_HIT', ''), 'key': os.getenv('V8_KEY', '')},
+              'gradle': {'exact_hit': os.getenv('GRADLE_HIT', ''), 'matched_key': os.getenv('GRADLE_MATCH', '')},
+              'rust': {'exact_hit': os.getenv('RUST_HIT', ''), 'matched_key': os.getenv('RUST_MATCH', '')}
+          }
+          metadata = {
+              'PRIVATE_SOURCE_SHA': expected, 'BUILDER_SHA': os.environ['BUILDER_SHA'],
+              'RUN_ID': os.environ['RUN_ID'], 'CHECKOUT_SHA': checkout,
+              'APK_SHA256': hashes,
+              'OFFICIAL_BASE_SHA': baseline_value('OFFICIAL_BASE_SHA'),
+              'OFFICIAL_HEAD_SHA': baseline_value('OFFICIAL_BASE_SHA'),
+              'OFFICIAL_DELTA': baseline_value('OFFICIAL_DELTA'), 'CACHE_STATUS': cache,
+              'APP_VERSION': app_version, 'FLUTTER_VERSION': flutter,
+              'ANDROID_EMBEDDING': embedding, 'PEER_PROTOCOL_VERSION': protocol,
+              'DEVICE_STATUS': 'not tested by GitHub Actions'
+          }
+          (out / 'build-metadata.json').write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + '\n')
+          report = out / 'validation-report.txt'
+          if not report.is_file():
+              raise SystemExit('APK validation report is missing')
+          cache_text = '; '.join(f'{key}: {value}' for key, value in cache.items())
+          notes = [
+              f"PRIVATE_SOURCE_SHA={expected}", f"BUILDER_SHA={metadata['BUILDER_SHA']}",
+              f"RUN_ID={metadata['RUN_ID']}", f"CHECKOUT_SHA={checkout}",
+              'APK_SHA256=' + '; '.join(f'{name}:{hashes[name]}' for name in apks),
+              f"OFFICIAL_BASE_SHA={metadata['OFFICIAL_BASE_SHA']}",
+              f"OFFICIAL_HEAD_SHA={metadata['OFFICIAL_HEAD_SHA']}",
+              f"OFFICIAL_DELTA={metadata['OFFICIAL_DELTA']}", f'CACHE_STATUS={cache_text}',
+              f'APP_VERSION={app_version}', f'FLUTTER_VERSION={flutter}',
+              f'ANDROID_EMBEDDING={embedding}', f'PEER_PROTOCOL_VERSION={protocol}',
+              'DEVICE_STATUS=not tested by GitHub Actions', '', 'APK verification:', report.read_text().strip(), ''
+          ]
+          (out / 'release-notes.md').write_text('\n'.join(notes))
+          with zipfile.ZipFile(out / 'validation-package.zip', 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+              for name in ['validation-report.txt', 'APK.sha256', 'build-metadata.json', 'release-notes.md']:
+                  bundle.write(out / name, arcname=name)
+          print('CHECKOUT_SHA=' + checkout)
+          print('APK_SHA256=' + json.dumps(hashes, sort_keys=True))
+          print('Validation package created')
+          PYMETA
 
       - name: Publish release
         if: success() && github.event.inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ github.event.inputs.release_tag }}"
           if [ -z "$TAG" ]; then TAG="build-${{ github.run_number }}"; fi
-          cd /tmp/out && ls -lh
+          cd /tmp/out
+          assets=(app-official.apk app-yunji.apk APK.sha256 validation-report.txt validation-package.zip build-metadata.json release-notes.md)
           if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
-            gh release upload "$TAG" ./*.apk --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "Operit2 $TAG" --notes-file release-notes.md
+            gh release upload "$TAG" "${assets[@]}" --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" --repo "${{ github.repository }}" \
-              --title "Operit2 $TAG" \
-              --notes "源码 ${{ github.event.inputs.source_repo }}@${{ github.event.inputs.source_ref }}" \
-              ./*.apk
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "Operit2 $TAG" --notes-file release-notes.md "${assets[@]}"
           fi
           echo "完成: https://github.com/${{ github.repository }}/releases/tag/$TAG"
